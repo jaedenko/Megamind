@@ -11,13 +11,26 @@ from .db import COLS, connect, q, set_ignored
 app = FastAPI(title="Megamind")
 WEB = Path(__file__).resolve().parent.parent / "web"
 
+# ponytail: per-instance memory; use the database or a Vercel firewall rule if guessing gets serious
+FAILS: dict[str, list[float]] = {}
+HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", "X-Robots-Tag": "noindex",
+           "Content-Security-Policy": "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"}
+
 @app.middleware("http")
+async def secure_headers(request: Request, call_next):
+    response = await password_gate(request, call_next)
+    response.headers.update(HEADERS)
+    return response
+
 async def password_gate(request: Request, call_next):
     # the app holds your data and will post for you, so it never serves without APP_PASSWORD (browser login popup, any username)
     if request.url.path in ("/static/logo.png", "/static/mark.png", "/static/favicon.png"):
         return await call_next(request)
     if request.url.path == "/linkedin/callback":  # LinkedIn sends you back here; the one-time `state` made by /linkedin/connect is the protection
         return await call_next(request)
+    # the browser re-sends the saved login on cross-site requests, so refuse other sites' writes
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+        return PlainTextResponse("Cross-site request refused", 403)
     pw = os.environ.get("APP_PASSWORD")
     cron = os.environ.get("CRON_SECRET")  # Vercel Cron (and any scheduler you add) calls /cron/tick with this instead of the password
     if request.url.path == "/cron/tick" and request.query_params.get("key") and secrets.compare_digest(
@@ -27,11 +40,17 @@ async def password_gate(request: Request, call_next):
         return await call_next(request)
     if not pw:
         return PlainTextResponse("Set APP_PASSWORD in Vercel > Settings > Environment Variables, then redeploy.", 503)
+    ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "")  # Vercel sets x-real-ip itself
+    recent = [t for t in FAILS.get(ip, []) if time.time() - t < 900]
+    if len(recent) >= 10:
+        return PlainTextResponse("Too many failed logins. Try again in 15 minutes.", 429)
     try:
         given = base64.b64decode(request.headers.get("authorization", "")[6:]).decode().partition(":")[2]
     except Exception:
         given = ""
     if not secrets.compare_digest(given.encode(), pw.encode()):
+        if request.headers.get("authorization"):
+            FAILS[ip] = recent + [time.time()]
         return PlainTextResponse("Login required", 401, {"WWW-Authenticate": 'Basic realm="Megamind"'})
     return await call_next(request)
 

@@ -157,6 +157,7 @@
 
 <script>
 const $ = (s) => document.querySelector(s);
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";  // synced data must not become javascript: links
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const J = { "Content-Type": "application/json" };
 const post = (url, body) => fetch(url, { method: "POST", headers: J, body: JSON.stringify(body || {}) });
@@ -253,7 +254,7 @@ async function loadSites() {
   const rows = await (await fetch("/sites")).json(), box = $("#sites"); box.replaceChildren();
   if (!rows.length) box.append(el("p", "None yet.", "mute"));
   for (const r of rows) {
-    const d = el("div", null, "item"), a = el("a", r.url); a.href = r.url; a.target = "_blank"; a.rel = "noopener"; d.append(a, " ");
+    const d = el("div", null, "item"), a = el("a", r.url); a.href = safeUrl(r.url); a.target = "_blank"; a.rel = "noopener"; d.append(a, " ");
     if (r.source === "page") { const b = el("button", "Remove", "small"); b.onclick = async () => { await fetch("/sites?url=" + encodeURIComponent(r.url), { method: "DELETE" }); toast("Removed. Items already collected stay until you ignore them."); loadSites(); loadSync(); }; d.append(b); }
     else d.append(el("span", "set in Vercel", "mute"));
     box.append(d);
@@ -293,7 +294,7 @@ async function loadItems(smart) {
   $("#alsoSearched").textContent = resp.headers.get("X-Searched-Also") ? "Also looked for: " + resp.headers.get("X-Searched-Also") : "";
   if (!rows.length) box.append(el("p", showIgnored ? "Nothing ignored." : "Nothing here yet. Connect a source above and press Update.", "mute"));
   for (const it of rows.slice(0, 200)) {
-    const d = el("div", null, "item"), a = el("a", it.title || it.url); if (it.url) { a.href = it.url; a.target = "_blank"; a.rel = "noopener"; }
+    const d = el("div", null, "item"), a = el("a", it.title || it.url); if (it.url) { a.href = safeUrl(it.url); a.target = "_blank"; a.rel = "noopener"; }
     d.append(a, el("span", "  " + it.source + (it.date ? " · " + it.date.slice(0, 10) : ""), "mute"));
     if (it.description) d.append(el("div", it.description.slice(0, 160), "hint"));
     const t = el("div"); t.style.marginTop = "6px";
